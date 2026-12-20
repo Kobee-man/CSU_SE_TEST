@@ -149,7 +149,6 @@ public class NoteEditActivity extends LocalizedActivity implements OnClickListen
     private LinearLayout mEditTextList;
 
     private String mUserQuery;
-    private Pattern mPattern;
     private String mDraftKey = java.util.UUID.randomUUID().toString();
 
     @Override
@@ -735,15 +734,13 @@ public class NoteEditActivity extends LocalizedActivity implements OnClickListen
     private Spannable getHighlightQueryResult(String fullText, String userQuery) {
         SpannableString spannable = new SpannableString(fullText == null ? "" : fullText);
         if (!TextUtils.isEmpty(userQuery)) {
-            mPattern = Pattern.compile(userQuery);
-            Matcher m = mPattern.matcher(fullText);
-            int start = 0;
-            while (m.find(start)) {
+            Matcher m = Pattern.compile(userQuery, Pattern.LITERAL | Pattern.CASE_INSENSITIVE)
+                    .matcher(spannable);
+            while (m.find()) {
                 spannable.setSpan(
                         new BackgroundColorSpan(this.getResources().getColor(
                                 R.color.user_query_highlight)), m.start(), m.end(),
                         Spannable.SPAN_INCLUSIVE_EXCLUSIVE);
-                start = m.end();
             }
         }
         return spannable;
