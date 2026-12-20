@@ -59,7 +59,7 @@ public final class RepairInstrumentation extends Instrumentation {
                 deniedReminder();
             } else {
             saveAndRollback(); migration(); specialSelections(); draftRoundTrip(); exportAndPermission();
-            reminders(); nullServiceIntent(); editorIntents();
+            reminders(); nullServiceIntent(); editorIntents(); searchRegression();
             }
             result.putString("stream", "PASS " + passed.size() + " regression groups: " + passed + "\n");
         } catch (Throwable error) {
@@ -257,5 +257,147 @@ public final class RepairInstrumentation extends Instrumentation {
         android.app.NotificationManager manager = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         check(!hasReminder(manager, id), "Denied permission must safely skip notification");
         passed.add("notification-permission-denial");
+    }
+
+    private long createSearchFixture(String text, long modifiedDate) {
+        WorkingNote note = WorkingNote.createEmptyNote(context, 0, 0, -1, 0);
+        note.setWorkingText(text);
+        check(note.saveNote(), "Create search fixture");
+        long id = note.getNoteId();
+        created.add(id);
+        ContentValues values = new ContentValues();
+        values.put(NoteColumns.MODIFIED_DATE, modifiedDate);
+        check(context.getContentResolver().update(
+                ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, id), values, null, null) == 1,
+                "Set search fixture modified date");
+        return id;
+    }
+
+    private void waitUntil(java.util.concurrent.Callable<Boolean> condition, String description) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            final boolean[] matched = new boolean[1];
+            runOnMainSync(() -> {
+                try { matched[0] = Boolean.TRUE.equals(condition.call()); }
+                catch (Exception e) { throw new RuntimeException(e); }
+            });
+            if (matched[0]) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("Timed out: " + description);
+    }
+
+    private void searchRegression() throws Exception {
+        long idSpecial = createSearchFixture("search_reg_100% [done] (v_1)\nsecond line", 1000L);
+        createSearchFixture("search_reg_1000 plain (vX1) note", 2000L);
+        long idOlder = createSearchFixture("search_reg_case_meet older", 3000L);
+        long idNewer = createSearchFixture("search_reg_CASE_MEET newer", 4000L);
+
+        android.net.Uri percentUri = new android.net.Uri.Builder().scheme("content")
+                .authority(Notes.AUTHORITY).appendPath("search")
+                .appendQueryParameter("pattern", "search_reg_100%").build();
+        try (Cursor c = context.getContentResolver().query(percentUri, null, null, null, null)) {
+            check(c != null && c.getCount() == 1 && c.moveToFirst(), "Literal % search must match only fixture");
+            check(c.getLong(c.getColumnIndexOrThrow(NoteColumns.ID)) == idSpecial, "Matched row must be idSpecial");
+            check("search_reg_100% [done] (v_1) second line".equals(
+                    c.getString(c.getColumnIndexOrThrow(android.app.SearchManager.SUGGEST_COLUMN_TEXT_1))),
+                    "Newline in snippet must become space");
+            check(c.isNull(c.getColumnIndexOrThrow(android.app.SearchManager.SUGGEST_COLUMN_TEXT_2)),
+                    "Secondary suggestion column must be null");
+        }
+
+        android.net.Uri underscoreUri = new android.net.Uri.Builder().scheme("content")
+                .authority(Notes.AUTHORITY).appendPath("search")
+                .appendQueryParameter("pattern", "(v_1)").build();
+        try (Cursor c = context.getContentResolver().query(underscoreUri, null, null, null, null)) {
+            check(c != null && c.getCount() == 1 && c.moveToFirst()
+                    && c.getLong(c.getColumnIndexOrThrow(NoteColumns.ID)) == idSpecial,
+                    "Literal _ search must not act as wildcard");
+        }
+
+        android.net.Uri suggestUri = new android.net.Uri.Builder().scheme("content")
+                .authority(Notes.AUTHORITY).appendPath(android.app.SearchManager.SUGGEST_URI_PATH_QUERY)
+                .appendPath("search_reg_case_meet").build();
+        try (Cursor c = context.getContentResolver().query(suggestUri, null, null, null, null)) {
+            check(c != null && c.getCount() == 2 && c.moveToFirst(), "Case-insensitive suggest must match 2 notes");
+            check(c.getLong(c.getColumnIndexOrThrow(NoteColumns.ID)) == idNewer, "Newer note must appear first");
+            check(c.moveToNext() && c.getLong(c.getColumnIndexOrThrow(NoteColumns.ID)) == idOlder,
+                    "Older note must appear second");
+        }
+
+        ContentValues trash = new ContentValues();
+        trash.put(NoteColumns.PARENT_ID, Notes.ID_TRASH_FOLER);
+        context.getContentResolver().update(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, idOlder),
+                trash, null, null);
+        try (Cursor c = context.getContentResolver().query(suggestUri, null, null, null, null)) {
+            check(c != null && c.getCount() == 1 && c.moveToFirst()
+                    && c.getLong(c.getColumnIndexOrThrow(NoteColumns.ID)) == idNewer,
+                    "Trashed note must be excluded from search");
+        }
+
+        Intent searchIntent = new Intent(context, SearchResultsActivity.class)
+                .setAction(Intent.ACTION_SEARCH)
+                .putExtra(android.app.SearchManager.QUERY, "search_reg_100%")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        SearchResultsActivity resultsActivity = (SearchResultsActivity) startActivitySync(searchIntent);
+        try {
+            waitUntil(() -> {
+                android.widget.ListView list = resultsActivity.findViewById(android.R.id.list);
+                android.widget.TextView summary = resultsActivity.findViewById(R.id.search_summary);
+                return list.getCount() == 1 && summary.getText().toString().contains("search_reg_100%");
+            }, "SearchResultsActivity initial load");
+            runOnMainSync(() -> {
+                android.view.View root = resultsActivity.findViewById(R.id.search_results_root);
+                check(root != null && root.getFitsSystemWindows(), "Search results root must fit system windows");
+                android.widget.ListView list = resultsActivity.findViewById(android.R.id.list);
+                android.view.View row = list.getAdapter().getView(0, null, list);
+                android.widget.TextView text = row.findViewById(android.R.id.text1);
+                check(text != null && text.getMaxLines() == 2, "Search result item must cap lines to 2");
+                resultsActivity.onNewIntent(new Intent(Intent.ACTION_VIEW));
+                check(!resultsActivity.isFinishing(), "Missing EXTRA_DATA_KEY onNewIntent must be ignored safely");
+                resultsActivity.onNewIntent(new Intent(Intent.ACTION_SEARCH)
+                        .putExtra(android.app.SearchManager.QUERY, "search_reg_case_meet"));
+            });
+            waitUntil(() -> {
+                android.widget.ListView list = resultsActivity.findViewById(android.R.id.list);
+                android.widget.TextView summary = resultsActivity.findViewById(R.id.search_summary);
+                return list.getCount() == 1 && summary.getText().toString().contains("search_reg_case_meet");
+            }, "SearchResultsActivity onNewIntent reload");
+        } finally {
+            runOnMainSync(resultsActivity::finish);
+        }
+
+        Intent highlightIntent = new Intent(context, NoteEditActivity.class)
+                .setAction(Intent.ACTION_VIEW)
+                .putExtra(android.app.SearchManager.EXTRA_DATA_KEY, Long.toString(idSpecial))
+                .putExtra(android.app.SearchManager.USER_QUERY, "[done]")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        NoteEditActivity editActivity = (NoteEditActivity) startActivitySync(highlightIntent);
+        try {
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                EditText editor = editActivity.findViewById(R.id.note_edit_view);
+                android.text.Spanned text = editor.getText();
+                android.text.style.BackgroundColorSpan[] spans = text.getSpans(
+                        0, text.length(), android.text.style.BackgroundColorSpan.class);
+                check(spans.length == 1, "Literal regex metachar query must highlight once");
+                check("[done]".equals(text.subSequence(text.getSpanStart(spans[0]), text.getSpanEnd(spans[0])).toString()),
+                        "Highlighted text must match literal [done]");
+
+                editActivity.onNewIntent(new Intent(Intent.ACTION_VIEW)
+                        .putExtra(android.app.SearchManager.EXTRA_DATA_KEY, Long.toString(idNewer))
+                        .putExtra(android.app.SearchManager.USER_QUERY, "case_meet"));
+                android.text.Spanned next = editor.getText();
+                android.text.style.BackgroundColorSpan[] nextSpans = next.getSpans(
+                        0, next.length(), android.text.style.BackgroundColorSpan.class);
+                check(nextSpans.length == 1, "Case-insensitive query must highlight once");
+                check("CASE_MEET".equals(next.subSequence(next.getSpanStart(nextSpans[0]), next.getSpanEnd(nextSpans[0])).toString()),
+                        "Highlighted text must match CASE_MEET");
+            });
+        } finally {
+            runOnMainSync(editActivity::finish);
+        }
+
+        passed.add("search-literal/case/order/trash/ui/highlight");
     }
 }

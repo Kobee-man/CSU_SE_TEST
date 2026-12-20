@@ -25,10 +25,13 @@ public class SearchResultsActivity extends LocalizedActivity
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Intent intent = getIntent();
+        if (intent == null) {
+            finish();
+            return;
+        }
         // Android sends suggestion clicks and submitted queries to the same activity.
         if (Intent.ACTION_VIEW.equals(intent.getAction())) {
-            openNote(intent.getStringExtra(SearchManager.EXTRA_DATA_KEY),
-                    intent.getStringExtra(SearchManager.USER_QUERY));
+            openSuggestion(intent);
             finish();
             return;
         }
@@ -42,13 +45,40 @@ public class SearchResultsActivity extends LocalizedActivity
         setTitle(R.string.search_label);
         setContentView(R.layout.search_results);
         ListView list = findViewById(android.R.id.list);
-        results = new SimpleCursorAdapter(this, android.R.layout.simple_list_item_1, null,
+        results = new SimpleCursorAdapter(this, R.layout.search_result_item, null,
                 new String[] { SearchManager.SUGGEST_COLUMN_TEXT_1 },
                 new int[] { android.R.id.text1 }, 0);
         list.setAdapter(results);
         list.setOnItemClickListener((parent, view, position, id) ->
                 openNote(Long.toString(id), query));
         getLoaderManager().initLoader(0, null, this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) {
+            return;
+        }
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) {
+            openSuggestion(intent);
+            return;
+        }
+        String nextQuery = intent.getStringExtra(SearchManager.QUERY);
+        if (TextUtils.isEmpty(nextQuery)) {
+            return;
+        }
+        setIntent(intent);
+        query = nextQuery;
+        setTitle(R.string.search_label);
+        getLoaderManager().restartLoader(0, null, this);
+    }
+
+    private void openSuggestion(Intent intent) {
+        String noteId = intent.getStringExtra(SearchManager.EXTRA_DATA_KEY);
+        if (!TextUtils.isEmpty(noteId)) {
+            openNote(noteId, intent.getStringExtra(SearchManager.USER_QUERY));
+        }
     }
 
     private void openNote(String id, String keyword) {

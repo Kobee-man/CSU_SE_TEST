@@ -24,4 +24,4 @@
     android:searchSuggestAuthority="micode_notes"
     android:searchSuggestIntentAction="android.intent.action.VIEW"
     android:searchSettingsDescription="@string/search_setting_description"
-    android:includeInGlobalSearch="true" />
+    android:includeInGlobalSearch="false" />
