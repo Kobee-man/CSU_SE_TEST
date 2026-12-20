@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/text1"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="@dimen/list_item_min_height"
+    android:paddingStart="@dimen/card_padding_h"
+    android:paddingEnd="@dimen/card_padding_h"
+    android:paddingTop="@dimen/card_padding_v"
+    android:paddingBottom="@dimen/card_padding_v"
+    android:gravity="center_vertical"
+    android:maxLines="2"
+    android:ellipsize="end"
+    android:textColor="@color/text_primary"
+    android:textSize="@dimen/text_font_size_normal" />

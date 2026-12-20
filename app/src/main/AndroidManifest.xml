@@ -69,7 +69,13 @@
                 <data android:mimeType="vnd.android.cursor.item/text_note" />
                 <data android:mimeType="vnd.android.cursor.item/call_note" />
             </intent-filter>
+        </activity>
 
+        <activity
+            android:name=".ui.SearchResultsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/NoteTheme" >
             <intent-filter>
                 <action android:name="android.intent.action.SEARCH" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -150,6 +156,6 @@
 
         <meta-data
             android:name="android.app.default_searchable"
-            android:value=".ui.NoteEditActivity" />
+            android:value=".ui.SearchResultsActivity" />
     </application>
 </manifest>
